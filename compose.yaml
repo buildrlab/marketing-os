@@ -11,6 +11,12 @@ services:
       CMS_KEY: ${CMS_KEY:?Set CMS_KEY in .env (see .env.example)}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
+      SHOPIFY_STORE: ${SHOPIFY_STORE:-}
+      SHOPIFY_CLIENT_ID: ${SHOPIFY_CLIENT_ID:-}
+      SHOPIFY_CLIENT_SECRET: ${SHOPIFY_CLIENT_SECRET:-}
+      SHOPIFY_ACCESS_TOKEN: ${SHOPIFY_ACCESS_TOKEN:-}
+      SHOPIFY_BLOG: ${SHOPIFY_BLOG:-news}
+      SHOPIFY_AUTHOR: ${SHOPIFY_AUTHOR:-}
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes: ["workspace:/app/runtime"]
     depends_on:
@@ -34,6 +40,7 @@ services:
     environment:
       PORT: 8031
       ALLOWED_HOSTS: cms
+      CMS_PUBLIC_URL: http://localhost:${CMS_PORT:-8031}
       DB_PATH: /app/runtime/cms.sqlite
       CMS_KEY: ${CMS_KEY:?Set CMS_KEY in .env (see .env.example)}
     volumes: ["cms-content:/app/runtime"]

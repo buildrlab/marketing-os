@@ -36,6 +36,17 @@ The HTTP-layer and locking cases were added after the 29 October run and were ex
 - Created a genuine local AI draft through the browser UI, edited its wording and saved revision 2. It remained unapproved and available for review.
 - Validated merged syntax for the optional Ollama Compose configuration. The optional model container was not downloaded or run; native Ollama was the path tested on this laptop.
 
+## 31 December 2026: ten improvements
+
+Run in a cloud Linux container with plain Python 3.13, not in Docker:
+
+- The full automated suite, including Shopify behaviour against an in-memory stand-in (create, update, live and unrelated articles, lost answer, refused sign-in).
+- One browser pass in Chromium at 1440 × 1000 through adding sources, archiving the samples, drafting, live checks, adding and moving sections, recovering unsaved edits after a reload, history, approval, Shopify draft (stand-in), publishing, download, take-down and restore. No console errors.
+- At 390 × 844, the knowledge, publishing, review and edit pages do not scroll sideways, and the Edit button, previously hidden on phones, is available.
+- `docker compose config` for both Compose files.
+
+Not run: the Docker image build (no Docker daemon there), Python 3.15, a real local model, and a real Shopify store. Shopify's request shapes were compared with its 2026-10 documentation only.
+
 ## Limits
 
-No production CMS vendor, external client system, paid provider or public deployment was used. No load testing, independent security audit, complete accessibility audit or cross-platform execution was performed. The screenshots show actual local synthetic demo state. The sample passages and approval labels are not client results or verified human identities.
+No real Shopify store or other production CMS vendor, external client system, paid provider or public deployment was used. No load testing, independent security audit, complete accessibility audit or cross-platform execution was performed. The screenshots show actual local synthetic demo state. The sample passages and approval labels are not client results or verified human identities.

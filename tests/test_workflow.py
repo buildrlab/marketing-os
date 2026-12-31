@@ -24,7 +24,7 @@ class WorkflowTest(unittest.TestCase):
         self.cms_store=Store(Path(self.tmp.name)/'cms.sqlite')
         self.cms=CMS(self.cms_store)
         self.server=ThreadingHTTPServer(('127.0.0.1',0),make_handler('cms',self.cms_store,cms=self.cms,cms_key=KEY))
-        self.thread=threading.Thread(target=self.server.serve_forever,daemon=True)
+        self.thread=threading.Thread(target=self.server.serve_forever,args=(.01,),daemon=True)
         self.thread.start()
         self.url=f'http://127.0.0.1:{self.server.server_port}'
         self.store=Store(Path(self.tmp.name)/'app.sqlite')
@@ -43,6 +43,10 @@ class WorkflowTest(unittest.TestCase):
 
     def approve(self,r):
         return self.app.approve(r['id'],{'revision':r['revision'],'reviewer':'Demo reviewer','attested':True})
+
+    def draft_with_slug(self,slug):
+        r=self.draft()
+        return self.app.edit(r['id'],{'revision':1,'content':{**r['content'],'slug':slug}})
 
     def test_publish_without_approval_is_rejected(self):
         r=self.draft()
@@ -131,8 +135,8 @@ class WorkflowTest(unittest.TestCase):
         self.app.publish(r['id'],{'revision':1})
         newer=self.app.edit(r['id'],{'revision':1,'content':r['content']})
         self.approve(newer);self.app.publish(r['id'],{'revision':2})
-        other=self.approve(self.draft())
-        payload={'key':other['id']+':r1','content_id':other['id'],'revision':1,'content':other['content'],'approval':other['approval'],'sources':other['sources']}
+        other=self.approve(self.draft_with_slug(r['content']['slug']))
+        payload={'key':other['id']+':r2','content_id':other['id'],'revision':2,'content':other['content'],'approval':other['approval'],'sources':other['sources']}
         with self.assertRaisesRegex(Problem,'URL is already'):
             self.cms.publish(payload)
 
@@ -229,7 +233,7 @@ class WorkflowTest(unittest.TestCase):
     def test_cms_rejection_is_not_reported_as_lost_acknowledgement(self):
         first=self.approve(self.draft())
         self.assertEqual(self.app.publish(first['id'],{'revision':first['revision']})['status'],'published')
-        second=self.approve(self.draft())  # same topic, therefore the same slug
+        second=self.approve(self.draft_with_slug(first['content']['slug']))
         result=self.app.publish(second['id'],{'revision':second['revision']})
         self.assertEqual(result['status'],'publish_rejected')
         self.assertIn('already used by another article',result['last_error'])
@@ -265,7 +269,7 @@ class WorkflowTest(unittest.TestCase):
     def test_rejected_revision_can_be_edited_reapproved_and_published(self):
         first=self.approve(self.draft())
         self.app.publish(first['id'],{'revision':first['revision']})
-        second=self.approve(self.draft())
+        second=self.approve(self.draft_with_slug(first['content']['slug']))
         rejected=self.app.publish(second['id'],{'revision':second['revision']})
         self.assertEqual(rejected['status'],'publish_rejected')
         content=copy.deepcopy(rejected['content']);content['slug']='a-distinct-guide-slug'
@@ -339,7 +343,7 @@ class HttpLayerTest(unittest.TestCase):
         # Nothing listens on this CMS URL, so /api/state reports the CMS as down.
         self.app=Marketing(self.store,'http://127.0.0.1:9',KEY,seed=False)
         self.server=ThreadingHTTPServer(('127.0.0.1',0),make_handler('app',self.store,marketing=self.app))
-        threading.Thread(target=self.server.serve_forever,daemon=True).start()
+        threading.Thread(target=self.server.serve_forever,args=(.01,),daemon=True).start()
         self.port=self.server.server_port
         self.url=f'http://127.0.0.1:{self.port}'
 

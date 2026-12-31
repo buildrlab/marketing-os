@@ -32,7 +32,7 @@ Keep the local-demo and drafting-mode labels visible. Use the timeout scenario f
 - Use an explicit demo reviewer label.
 - Show the source drawer and one meaningful check, rather than reading every field.
 - Link the repository only after it has been published and its README/screenshots reviewed.
-- Explain that CMS vendor integration, production identity and deployment are follow-on work.
+- Explain that a live test of the Shopify connection, production identity and deployment are follow-on work.
 
 ## A scoped client pilot this demonstrates
 

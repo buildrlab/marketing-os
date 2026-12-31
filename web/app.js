@@ -46,6 +46,7 @@ const labels = {
   publish_failed: "Delivery pending",
   publish_rejected: "CMS rejected",
   changes_requested: "Changes requested",
+  withdrawn: "Withdrawn",
 };
 const eventNames = {
   draft_created: "Draft created",
@@ -57,11 +58,20 @@ const eventNames = {
   published: "Content published",
   changes_requested: "Changes requested",
   prompt_switched: "Prompt version switched",
+  withdrawn: "Article taken down",
+  source_saved: "Source saved",
+  source_archived: "Source archived",
+  shopify_draft_saved: "Hidden draft saved in Shopify",
+  shopify_failed: "Shopify draft not saved",
 };
 let state,
   filter = "all",
   query = "",
   editing = false,
+  draft,
+  draftRestored = false,
+  checkTimer,
+  checkNumber = 0,
   toastTimer,
   previousFocus;
 const $ = (s) => document.querySelector(s);
@@ -137,7 +147,7 @@ function eventText(e) {
   const run = state.runs.find((r) => r.id === e.run_id);
   return {
     title: eventNames[e.kind] || e.kind,
-    sub: run?.content.title || "Workspace configuration",
+    sub: run?.content.title || e.data.title || "Workspace configuration",
   };
 }
 function activities(limit = 4) {
@@ -181,6 +191,7 @@ function contentPage(approvals = false) {
           "approved",
           "publish_failed",
           "publish_rejected",
+          "withdrawn",
         ].includes(r.status)) &&
       (filter === "all" || r.status === filter) &&
       r.content.title.toLowerCase().includes(query.toLowerCase()),
@@ -191,6 +202,7 @@ function contentPage(approvals = false) {
     ["blocked", "Needs attention"],
     ["approved", "Approved"],
     ["published", "Published"],
+    ["withdrawn", "Withdrawn"],
   ]
     .filter((x) => !approvals || x[0] !== "published")
     .map(
@@ -216,25 +228,304 @@ function review(id) {
   const current = ["blocked", "changes_requested"].includes(r.status)
     ? 3
     : done;
-  return `<a class="page-back" href="#content">${icon("back")}Back to content library</a><div class="page-heading"><div><div class="eyebrow">CONTENT STUDIO · ${r.id.slice(0, 6)} · REVISION ${r.revision}</div><h1>${editing ? "Make it your own." : "A story worth getting right."}</h1><p class="subtitle">${esc(r.audience)} · ${r.mode === "sample" ? "Sample composition — no LLM calls" : "Generated with local Ollama"}${r.seeded ? " · Seeded example" : ""}</p></div><div class="actions">${badge(r.status)}<button class="button secondary" data-action="edit" data-id="${id}">${icon(editing ? "close" : "edit")}${editing ? "Cancel edit" : "Edit draft"}</button></div></div><div class="stepper" aria-label="Workflow progress">${["Knowledge", "Brief", "Draft", "Validation", "Approval", "Published"].map((name, i) => `<div class="step ${i < done ? "done" : ""} ${i === current ? "current" : ""}"><span class="step-number">${i < done ? "✓" : i + 1}</span>${name}</div>`).join("")}</div>${r.last_error ? `<div class="notice warning">${icon("alert")}<div>${esc(r.last_error)} ${r.scenario === "cms_timeout" ? "This scenario deliberately loses the first acknowledgement after the CMS commits. Retrying demonstrates duplicate protection." : ""}</div></div>` : ""}${r.review_note ? `<div class="notice warning">${icon("edit")}<div><strong>Editorial note:</strong> ${esc(r.review_note)}</div></div>` : ""}<div class="studio-grid"><div><section class="panel"><div class="panel-head"><h2>${editing ? "Edit revision " + r.revision : "Article preview"}</h2><span class="banner-label">${icon("file")}RESOURCE ARTICLE</span></div>${editing ? editor(r) : `<article class="article-preview"><div class="eyebrow">NORTHSTAR / FIELD NOTES</div><h2>${esc(r.content.title)}</h2><p class="lead">${esc(r.content.description)}</p>${r.content.sections.map((s) => `<section><h3>${esc(s.heading)}</h3><p>${esc(s.text)}</p><span class="citation">${icon("book")}${esc(r.sources.find((x) => x.id === s.source_id)?.title || s.source_id)}</span></section>`).join("")}</article>`}</section><section class="panel section-spacer"><div class="panel-head"><h2>Inside this workflow</h2><span class="sublabel">Actual execution timings</span></div><div class="run-summary"><div><strong>${r.duration_ms.toFixed(0)} ms</strong><span>Creation time · excludes review</span></div><div><strong>${r.usage.input_tokens + r.usage.output_tokens}</strong><span>Model tokens reported</span></div><div><strong>${r.mode === "sample" ? "$0" : "Not measured"}</strong><span>${r.mode === "sample" ? "Model API cost" : "Local compute cost"}</span></div></div><div class="trace">${r.trace.map((t) => `<div class="trace-row"><div><strong>${esc(t.step)}</strong><small>${t.ms} ms</small></div><p>${esc(t.detail)}</p></div>`).join("")}<p class="summary-note">Prompt ${r.prompt_version} · Skill ${r.skill_version} · ${esc(r.usage.cost_note)}</p></div></section></div><aside class="studio-right"><section class="panel"><div class="review-box">${approvalBox(r)}</div></section><section class="panel"><div class="panel-head"><h2>Quality checks</h2><span class="sublabel">${r.checks.filter((c) => c.status === "pass").length}/${r.checks.length} passed</span></div><div class="checks">${r.checks.map((c) => `<div class="check-item"><span class="check-symbol ${c.status}">${c.status === "pass" ? "✓" : c.status === "fail" ? "!" : "·"}</span><div><strong>${esc(c.label)}</strong><p>${esc(c.detail)}</p></div></div>`).join("")}</div></section><section class="panel"><div class="panel-head"><h2>Evidence drawer</h2><span class="sublabel">${r.sources.length} sources</span></div>${r.sources.map((s) => `<details class="source-mini"><summary>${esc(s.title)} · v${s.version}</summary><p>${esc(s.content)}</p></details>`).join("")}</section></aside></div>`;
+  return `<a class="page-back" href="#content">${icon("back")}Back to content library</a><div class="page-heading"><div><div class="eyebrow">CONTENT STUDIO · ${r.id.slice(0, 6)} · REVISION ${r.revision}</div><h1>${editing ? "Make it your own." : "A story worth getting right."}</h1><p class="subtitle">${esc(r.audience)} · ${r.mode === "sample" ? "Sample composition — no LLM calls" : "Generated with local Ollama"}${r.seeded ? " · Seeded example" : ""}</p></div><div class="actions">${badge(r.status)}<button class="button secondary" data-action="edit" data-id="${id}">${icon(editing ? "close" : "edit")}${editing ? "Discard edits" : "Edit draft"}</button>${editing ? "" : `<button class="button secondary" data-action="history" data-id="${id}">${icon("clock")}History</button>`}</div></div><div class="stepper" aria-label="Workflow progress">${["Knowledge", "Brief", "Draft", "Validation", "Approval", "Published"].map((name, i) => `<div class="step ${i < done ? "done" : ""} ${i === current ? "current" : ""}"><span class="step-number">${i < done ? "✓" : i + 1}</span>${name}</div>`).join("")}</div>${r.last_error ? `<div class="notice warning">${icon("alert")}<div>${esc(r.last_error)} ${r.scenario === "cms_timeout" ? "This scenario deliberately loses the first acknowledgement after the CMS commits. Retrying demonstrates duplicate protection." : ""}</div></div>` : ""}${r.review_note ? `<div class="notice warning">${icon("edit")}<div><strong>Editorial note:</strong> ${esc(r.review_note)}</div></div>` : ""}<div class="studio-grid"><div><section class="panel"><div class="panel-head"><h2>${editing ? "Edit revision " + r.revision : "Article preview"}</h2><span class="banner-label">${icon("file")}RESOURCE ARTICLE</span></div>${editing ? editor(r) : `<article class="article-preview"><div class="eyebrow">NORTHSTAR / FIELD NOTES</div><h2>${esc(r.content.title)}</h2><p class="lead">${esc(r.content.description)}</p>${r.content.sections.map((s) => `<section><h3>${esc(s.heading)}</h3><p>${esc(s.text)}</p><span class="citation">${icon("book")}${esc(r.sources.find((x) => x.id === s.source_id)?.title || s.source_id)}</span></section>`).join("")}</article>`}</section><section class="panel section-spacer"><div class="panel-head"><h2>Inside this workflow</h2><span class="sublabel">Actual execution timings</span></div><div class="run-summary"><div><strong>${r.duration_ms.toFixed(0)} ms</strong><span>Creation time · excludes review</span></div><div><strong>${r.usage.input_tokens + r.usage.output_tokens}</strong><span>Model tokens reported</span></div><div><strong>${r.mode === "sample" ? "$0" : "Not measured"}</strong><span>${r.mode === "sample" ? "Model API cost" : "Local compute cost"}</span></div></div><div class="trace">${r.trace.map((t) => `<div class="trace-row"><div><strong>${esc(t.step)}</strong><small>${t.ms} ms</small></div><p>${esc(t.detail)}</p></div>`).join("")}<p class="summary-note">Prompt ${r.prompt_version} · Skill ${r.skill_version} · ${esc(r.usage.cost_note)}</p></div></section></div><aside class="studio-right"><section class="panel"><div class="review-box">${approvalBox(r)}</div></section>${editing ? "" : delivery(r)}<section class="panel" id="checks-panel">${checksPanel(r.checks)}</section><section class="panel"><div class="panel-head"><h2>Evidence drawer</h2><span class="sublabel">${r.sources.length} source${r.sources.length === 1 ? "" : "s"}</span></div>${r.sources.map((s) => `<details class="source-mini"><summary>${esc(s.title)} · v${s.version}</summary><p>${esc(s.content)}</p></details>`).join("")}</section></aside></div>`;
+}
+function checksPanel(list, note = "") {
+  return `<div class="panel-head"><h2>Quality checks</h2><span class="sublabel" role="status">${note || `${list.filter((c) => c.status === "pass").length}/${list.length} passed`}</span></div><div class="checks">${list.map((c) => `<div class="check-item"><span class="check-symbol ${c.status}" role="img" aria-label="${{ pass: "Passed", fail: "Blocking problem", warn: "Warning" }[c.status]}">${c.status === "pass" ? "✓" : c.status === "fail" ? "!" : "·"}</span><div><strong>${esc(c.label)}</strong><p>${esc(c.detail)}</p></div></div>`).join("")}</div>`;
+}
+const citesSample = (r) =>
+  r.content.sections.some(
+    (s) => r.sources.find((x) => x.id === s.source_id)?.demo,
+  );
+function delivery(r) {
+  const shop = state.shopify,
+    sent = r.shopify,
+    why = !shop.ready
+      ? shop.detail
+      : citesSample(r)
+        ? "This article is about Northstar, the made-up sample business. Add your own facts in Brand knowledge and start a new workflow first."
+        : !r.approval
+          ? "Approve this revision first."
+          : "";
+  return `<section class="panel"><div class="panel-head"><h2>Use it elsewhere</h2></div><div class="review-box"><h3>Shopify blog</h3><p>${why ? esc(why) : `Saves a hidden draft to ${esc(shop.detail)}. Nothing goes live until you publish it in Shopify.`}</p>${why ? "" : `<button class="button secondary wide" data-action="shopify" data-id="${r.id}">${icon("up")}${sent ? "Update the hidden draft" : "Send as a hidden draft"}</button>`}${sent ? `<p class="summary-note">Revision ${sent.revision} sent ${date(sent.at)}. <a href="${esc(sent.admin_url)}" target="_blank" rel="noopener">Open it in Shopify</a></p>` : ""}<h3 class="layout-util-4">Download</h3><p>Paste it into any other website or newsletter.${r.approval ? "" : " This revision is not approved, and the file says so."}</p><div class="actions"><a class="button small secondary" href="/api/runs/${r.id}/export?format=markdown" download>${icon("download")}Markdown</a><a class="button small secondary" href="/api/runs/${r.id}/export?format=html" download>${icon("download")}HTML</a></div></div></section>`;
 }
 function approvalBox(r) {
   if (editing)
     return `<h3>Finish your edit first.</h3><p>Save the new revision or cancel your changes before reviewing or publishing. Unsaved edits are not part of an approval.</p>`;
   if (r.status === "published")
-    return `${badge("published")}<h3  class="layout-util-2">Your story is live.</h3><p>Revision ${r.revision} is published to the local CMS. Further edits require a new approval.</p><div class="approval-person">Approved by ${esc(r.approval.reviewer)}<br><small>${date(r.approval.at)}</small></div><a class="button wide" href="${esc(state.cms.public_url)}/articles/${encodeURIComponent(r.publication.slug)}" target="_blank" rel="noopener">View published article ${icon("up")}</a>`;
+    return `${badge("published")}<h3  class="layout-util-2">Your story is live.</h3><p>Revision ${r.revision} is published to the local CMS. Further edits require a new approval.</p><div class="approval-person">Approved by ${esc(r.approval.reviewer)}<br><small>${date(r.approval.at)}</small></div><a class="button wide" href="${esc(state.cms.public_url)}/articles/${encodeURIComponent(r.publication.slug)}" target="_blank" rel="noopener">View published article ${icon("up")}</a>${takeDown(r)}`;
   if (["approved", "publish_failed"].includes(r.status))
-    return `${badge("approved", "Revision approved")}<h3  class="layout-util-2">Ready for the world.<br>Starting locally.</h3><p>Only the approved content snapshot can be published. Your approval stays bound to revision ${r.revision}.</p><div class="approval-person">${esc(r.approval.reviewer)} · revision ${r.approval.revision}<br><small>${date(r.approval.at)}</small></div><button class="button wide" data-action="publish" data-id="${r.id}">${icon(r.status === "publish_failed" ? "refresh" : "globe")}${r.status === "publish_failed" ? "Retry publication" : "Publish to local CMS"}</button><p class="summary-note">${r.status === "publish_failed" ? "Same publication key. Safe to retry." : "This creates a real page in the separate local CMS."}</p>`;
-  return `<span class="source-icon">${icon("shield")}</span><h3  class="layout-util-3">A human makes the call.</h3><p>Check the facts, wording and sources before approving this revision.</p>${r.status === "blocked" ? '<div class="layout-util-2 notice warning" >Resolve the failing checks by editing the draft. Approval is blocked on the server.</div>' : r.status === "changes_requested" ? '<p class="summary-note">Save an updated draft to return it to review.</p>' : `<button class="button wide" data-action="approve" data-id="${r.id}">${icon("check")}Review & approve v${r.revision}</button>`}<button class="button secondary wide" data-action="reject" data-id="${r.id}">Request changes</button><p class="summary-note">Local demo: reviewer names are audit labels, not verified accounts.</p>`;
+    return `${badge("approved", "Revision approved")}<h3  class="layout-util-2">Ready for the world.<br>Starting locally.</h3><p>Only the approved content snapshot can be published. Your approval stays bound to revision ${r.revision}.</p><div class="approval-person">${esc(r.approval.reviewer)} · revision ${r.approval.revision}<br><small>${date(r.approval.at)}</small></div><button class="button wide" data-action="publish" data-id="${r.id}">${icon(r.status === "publish_failed" ? "refresh" : "globe")}${r.status === "publish_failed" ? "Retry publication" : "Publish to local CMS"}</button><p class="summary-note">${r.status === "publish_failed" ? "Same publication key. Safe to retry." : "This creates a real page in the separate local CMS."}</p>${takeDown(r)}`;
+  return `<span class="source-icon">${icon("shield")}</span><h3  class="layout-util-3">A human makes the call.</h3><p>Check the facts, wording and sources before approving this revision.</p>${r.status === "blocked" ? '<div class="layout-util-2 notice warning" >Resolve the failing checks by editing the draft. Approval is blocked on the server.</div>' : r.status === "changes_requested" ? '<p class="summary-note">Save an updated draft to return it to review.</p>' : `<button class="button wide" data-action="approve" data-id="${r.id}">${icon("check")}Review & approve v${r.revision}</button>`}<button class="button secondary wide" data-action="reject" data-id="${r.id}">Request changes</button><p class="summary-note">Local demo: reviewer names are audit labels, not verified accounts.</p>${r.status === "withdrawn" ? '<p class="summary-note">This article was taken down. Approve it again to put it back.</p>' : ""}${takeDown(r)}`;
+}
+function takeDown(r) {
+  return r.publication
+    ? `<button class="button danger wide" data-action="withdraw" data-id="${r.id}">Take down the live article</button>`
+    : "";
+}
+const draftKey = (r) => `marketingos-draft-${r.id}-r${r.revision}`;
+function storage(action, key, value) {
+  // Private windows can refuse storage; editing must still work without it.
+  try {
+    return localStorage[action](key, value);
+  } catch {
+    return null;
+  }
+}
+function startEditing(r) {
+  editing = true;
+  draft = structuredClone(r.content);
+  draftRestored = false;
+  try {
+    const saved = JSON.parse(storage("getItem", draftKey(r)));
+    if (Array.isArray(saved?.sections) && saved.sections.length) {
+      draft = saved;
+      draftRestored = true;
+    }
+  } catch {
+    storage("removeItem", draftKey(r));
+  }
 }
 function editor(r) {
-  return `<form id="edit-form" class="edit-form" data-id="${r.id}"><div class="notice">${icon("shield")}Saving creates a new revision and invalidates any existing approval. The current published page stays live until you publish again.</div><div class="field"><label for="edit-title">Article title</label><input id="edit-title" name="title" maxlength="140" required value="${esc(r.content.title)}"></div><div class="field"><label for="edit-description">Search description</label><textarea id="edit-description" name="description" maxlength="300" required>${esc(r.content.description)}</textarea></div><div class="field"><label for="edit-slug">URL slug</label><input id="edit-slug" name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="100" required value="${esc(r.content.slug)}"></div>${r.content.sections.map((s, i) => `<div class="edit-section"><div class="eyebrow">SECTION ${i + 1} · SOURCE ${esc(s.source_id)}</div><div class="field"><label for="heading-${i}">Heading</label><input id="heading-${i}" name="heading-${i}" maxlength="160" required value="${esc(s.heading)}"></div><div class="field"><label for="text-${i}">Content</label><textarea id="text-${i}" name="text-${i}" rows="5" maxlength="5000" required>${esc(s.text)}</textarea></div></div>`).join("")}<div class="form-error" role="alert"></div><div class="actions"><button class="button" type="submit">Save revision ${r.revision + 1} ${icon("arrow")}</button><button class="button secondary" type="button" data-action="edit" data-id="${r.id}">Cancel</button></div></form>`;
+  const last = draft.sections.length - 1;
+  return `<form id="edit-form" class="edit-form" data-id="${r.id}"><div class="notice">${icon("shield")}Saving creates a new revision and invalidates any existing approval. The current published page stays live until you publish again.</div>${draftRestored ? `<div class="notice warning">${icon("refresh")}These are your unsaved edits from last time. Choose Discard edits to go back to revision ${r.revision}.</div>` : ""}<div class="field"><label for="edit-title">Article title</label><input id="edit-title" name="title" maxlength="140" required value="${esc(draft.title)}"></div><div class="field"><label for="edit-description">Search description</label><textarea id="edit-description" name="description" maxlength="300" required>${esc(draft.description)}</textarea></div><div class="field"><label for="edit-slug">URL slug</label><input id="edit-slug" name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="100" required ${r.publication ? "readonly" : ""} value="${esc(draft.slug)}">${r.publication ? "<small>Fixed while the article is live, so links to it keep working.</small>" : ""}</div>${draft.sections
+    .map(
+      (s, i) =>
+        `<fieldset class="edit-section"><legend>Section ${i + 1}</legend><div class="section-tools"><button type="button" class="button small secondary" data-section="up" data-index="${i}" aria-label="Move section ${i + 1} up" ${i ? "" : "disabled"}>Move up</button><button type="button" class="button small secondary" data-section="down" data-index="${i}" aria-label="Move section ${i + 1} down" ${i < last ? "" : "disabled"}>Move down</button><button type="button" class="button small danger" data-section="remove" data-index="${i}" aria-label="Remove section ${i + 1}" ${last ? "" : "disabled"}>Remove</button></div><div class="field"><label for="heading-${i}">Heading</label><input id="heading-${i}" name="heading-${i}" maxlength="160" required value="${esc(s.heading)}"></div><div class="field"><label for="text-${i}">Content</label><textarea id="text-${i}" name="text-${i}" rows="5" maxlength="5000" required>${esc(s.text)}</textarea></div><div class="field"><label for="source-${i}">Source that backs this section</label><select id="source-${i}" name="source-${i}">${r.sources.map((x) => `<option value="${esc(x.id)}" ${x.id === s.source_id ? "selected" : ""}>${esc(x.title)}</option>`).join("")}</select></div></fieldset>`,
+    )
+    .join(
+      "",
+    )}<button type="button" class="button secondary" data-section="add" ${last >= 11 ? "disabled" : ""}>${icon("plus")}Add a section</button><div class="form-error" role="alert"></div><div class="actions layout-util-4"><button class="button" type="submit">Save revision ${r.revision + 1} ${icon("arrow")}</button><button class="button secondary" type="button" data-action="edit" data-id="${r.id}">Discard edits</button></div><p class="summary-note">Unsaved edits are kept in this browser until you save or discard them.</p></form>`;
+}
+function readEditor() {
+  const f = new FormData($("#edit-form"));
+  return {
+    title: f.get("title"),
+    description: f.get("description"),
+    slug: f.get("slug"),
+    sections: draft.sections.map((_, i) => ({
+      heading: f.get("heading-" + i),
+      text: f.get("text-" + i),
+      source_id: f.get("source-" + i),
+    })),
+  };
+}
+function editorChanged(r) {
+  storage("setItem", draftKey(r), JSON.stringify(draft));
+  clearTimeout(checkTimer);
+  const mine = ++checkNumber;
+  checkTimer = setTimeout(async () => {
+    let html;
+    try {
+      const result = await api(`runs/${r.id}/check`, { content: draft });
+      html = checksPanel(result.checks, "Checked as you type");
+    } catch {
+      // An empty field is normal halfway through an edit.
+      html = checksPanel(r.checks, "Waiting for complete text");
+    }
+    // A slow answer must not replace the result for newer text.
+    if (editing && mine === checkNumber && $("#checks-panel"))
+      $("#checks-panel").innerHTML = html;
+  }, 400);
+}
+function changeSections(r, action, i) {
+  const list = draft.sections;
+  let focus = i;
+  if (action === "add") {
+    list.push({ heading: "", text: "", source_id: r.sources[0].id });
+    focus = list.length - 1;
+  } else if (action === "remove") {
+    list.splice(i, 1);
+    focus = Math.min(i, list.length - 1);
+  } else {
+    focus = action === "up" ? i - 1 : i + 1;
+    [list[i], list[focus]] = [list[focus], list[i]];
+  }
+  render();
+  editorChanged(r);
+  $("#heading-" + focus)?.focus();
+}
+/** Longest-common-subsequence diff: [kind, value] with kind same, gone or new. */
+function diff(a, b) {
+  let start = 0,
+    end = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  while (
+    end < a.length - start &&
+    end < b.length - start &&
+    a[a.length - 1 - end] === b[b.length - 1 - end]
+  )
+    end++;
+  const x = a.slice(start, a.length - end),
+    y = b.slice(start, b.length - end),
+    grid = Array.from({ length: x.length + 1 }, () =>
+      new Uint16Array(y.length + 1),
+    );
+  for (let i = x.length - 1; i >= 0; i--)
+    for (let j = y.length - 1; j >= 0; j--)
+      grid[i][j] =
+        x[i] === y[j]
+          ? grid[i + 1][j + 1] + 1
+          : Math.max(grid[i + 1][j], grid[i][j + 1]);
+  const out = a.slice(0, start).map((v) => ["same", v]);
+  let i = 0,
+    j = 0;
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) {
+      out.push(["same", x[i]]);
+      i++;
+      j++;
+    } else if (i < x.length && (j >= y.length || grid[i + 1][j] >= grid[i][j + 1]))
+      out.push(["gone", x[i++]]);
+    else out.push(["new", y[j++]]);
+  }
+  return out.concat(a.slice(a.length - end).map((v) => ["same", v]));
+}
+function diffHtml(r, from, to) {
+  const source = (id) => r.sources.find((x) => x.id === id)?.title || id,
+    lines = (c) => [
+      c.title,
+      c.description,
+      "URL: " + c.slug,
+      ...c.sections.flatMap((s) => [
+        s.heading,
+        s.text,
+        "Source: " + source(s.source_id),
+      ]),
+    ],
+    mark = { same: (v) => esc(v), gone: (v) => `<del>${esc(v)}</del>`, new: (v) => `<ins>${esc(v)}</ins>` },
+    rows = diff(lines(from), lines(to));
+  let html = "";
+  for (let i = 0; i < rows.length; ) {
+    if (rows[i][0] === "same") {
+      i++;
+      continue;
+    }
+    const gone = [],
+      added = [];
+    for (; i < rows.length && rows[i][0] !== "same"; i++)
+      (rows[i][0] === "gone" ? gone : added).push(rows[i][1]);
+    for (let n = 0; n < Math.max(gone.length, added.length); n++)
+      html += `<p>${diff((gone[n] || "").split(/(\s+)/), (added[n] || "").split(/(\s+)/))
+        .map(([kind, v]) => mark[kind](v))
+        .join("")}</p>`;
+  }
+  return html || "<p>The wording is the same.</p>";
+}
+async function historyDialog(id) {
+  const r = state.runs.find((x) => x.id === id),
+    all = await api(`runs/${id}/revisions`),
+    d = showDialog(
+      "Every revision, kept.",
+      `Revision ${r.revision} is the current one.`,
+      all.length < 2
+        ? `<p class="summary-note">There is only one revision so far. Edit the draft and the earlier wording will be kept here.</p>`
+        : `<div class="field"><label for="old-revision">Compare the current text with</label><select id="old-revision">${all
+            .slice(1)
+            .map(
+              (x) =>
+                `<option value="${x.revision}">Revision ${x.revision} · ${date(x.created)}</option>`,
+            )
+            .join(
+              "",
+            )}</select></div><p class="summary-note"><del>Struck through</del> was in the old revision. <ins>Underlined</ins> is in the current one.</p><div class="diff" id="diff" tabindex="0" aria-label="Changes"></div><div class="form-error" role="alert"></div><div class="dialog-foot"><button type="button" class="button" data-restore>Bring this revision back</button></div>`,
+    );
+  if (all.length < 2) return;
+  const pick = d.querySelector("select"),
+    chosen = () => all.find((x) => x.revision === Number(pick.value)),
+    show = () =>
+      (d.querySelector("#diff").innerHTML = diffHtml(
+        r,
+        chosen().content,
+        r.content,
+      ));
+  pick.onchange = show;
+  show();
+  d.querySelector("[data-restore]").onclick = async (e) => {
+    e.target.disabled = true;
+    try {
+      const old = chosen(),
+        content = { ...old.content };
+      if (r.publication) content.slug = r.content.slug;
+      await api(`runs/${id}/edit`, {
+        revision: r.revision,
+        content,
+        restored_from: old.revision,
+      });
+      d.close();
+      await refresh();
+      toast(`Revision ${old.revision} is back as revision ${r.revision + 1}. It needs a new approval.`);
+    } catch (err) {
+      d.querySelector(".form-error").textContent = err.message;
+      e.target.disabled = false;
+    }
+  };
+}
+/** A dialog with one form: sends it, shows any error inside, then refreshes. */
+function formDialog(title, subtitle, body, submit, done) {
+  const d = showDialog(
+    title,
+    subtitle,
+    `<form>${body}<div class="form-error" role="alert"></div><div class="dialog-foot"><button type="button" class="button secondary" data-cancel>Cancel</button><button class="button" type="submit">${done.label}</button></div></form>`,
+  );
+  d.querySelector("[data-cancel]").onclick = () => d.close();
+  d.querySelector("form").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget,
+      b = f.querySelector("[type=submit]");
+    b.disabled = true;
+    try {
+      await submit(Object.fromEntries(new FormData(f)));
+      d.close();
+      await refresh();
+      toast(done.toast);
+    } catch (err) {
+      f.querySelector(".form-error").textContent = err.message;
+      b.disabled = false;
+    }
+  };
+}
+function withdrawDialog(id) {
+  const r = state.runs.find((x) => x.id === id);
+  if (!r) return toast("That workflow is not in this workspace.", true);
+  formDialog(
+    "Take this article down?",
+    `“${esc(r.content.title)}”`,
+    `<div class="notice warning">${icon("alert")}Readers will see that the article was withdrawn. Putting it back needs a new approval.${r.shopify ? " The Shopify copy is separate and is not changed." : ""}</div><div class="field"><label for="reason">Why are you taking it down?</label><textarea id="reason" name="reason" required minlength="3" maxlength="500" placeholder="For example: the opening hours are out of date."></textarea></div>`,
+    (data) => api(`runs/${id}/withdraw`, { ...data, revision: r.revision }),
+    { label: "Take it down", toast: "The article is no longer live." },
+  );
+}
+function sourceDialog(id) {
+  const s = state.sources.find((x) => x.id === id);
+  formDialog(
+    s ? "Update this source." : "Add facts you can stand behind.",
+    s
+      ? `Saves version ${s.version + 1}. Existing drafts keep version ${s.version}.`
+      : "New workflows write only from the sources on this page.",
+    `<div class="field"><label for="source-title">Title</label><input id="source-title" name="title" required minlength="3" maxlength="100" value="${esc(s?.title)}" placeholder="For example: Delivery and returns"><small>In sample mode this becomes the section heading.</small></div><div class="field"><label for="source-category">Category</label><input id="source-category" name="category" required minlength="2" maxlength="40" list="categories" value="${esc(s?.category || "Product")}"><datalist id="categories"><option>Product</option><option>Brand</option><option>Operations</option></datalist><small>Brand sources guide the writer. Sample mode leaves them out of the article when there are others to use.</small></div><div class="field"><label for="source-content">Approved facts</label><textarea id="source-content" name="content" rows="8" required minlength="40" maxlength="5000">${esc(s?.content)}</textarea><small>Plain sentences. Numbers and promises in a draft are checked against this text.</small></div>`,
+    (data) =>
+      api("sources", s ? { ...data, id: s.id, version: s.version } : data),
+    { label: "Save source", toast: "Source saved. New workflows will use it." },
+  );
+}
+function archiveDialog(id) {
+  const s = state.sources.find((x) => x.id === id);
+  formDialog(
+    "Stop using this source?",
+    esc(s.title),
+    `<div class="notice">${icon("book")}New workflows will not use it. Drafts already written from it keep their copy.</div>`,
+    () => api("sources/archive", { id: s.id, version: s.version }),
+    { label: "Archive source", toast: "Source archived." },
+  );
 }
 function knowledge() {
-  return `${heading("One shared source of truth.", "Approved product facts, editorial principles and operational guidance. Available to every workflow.", false)}<div class="notice">${icon("book")}This workspace uses a versioned, fictional Northstar knowledge repository. Every run retains a snapshot of the sources used to create its draft.</div><div class="cards">${state.sources.map((s, i) => `<article class="panel source-card"><div class="layout-util-0 actions" ><span class="source-icon">${icon(["layers", "spark", "flow"][i])}</span><span class="badge pass">Approved source</span></div><div class="layout-util-4 eyebrow" >${esc(s.category)}</div><h3>${esc(s.title)}</h3><p>${esc(s.content)}</p><details><summary>Inspect reusable facts (${s.facts.length})</summary><ul>${s.facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></details><div class="source-foot"><span>Version ${s.version} · ${s.updated}</span><code>${s.id}</code></div></article>`).join("")}</div><section class="panel section-spacer"><div class="panel-head"><h2>Knowledge with a paper trail</h2></div><div class="settings-body"><p>The canon is stored in <strong>data/canon.json</strong>. To change it, edit the repository, increment its version and rebuild. Existing drafts retain their original evidence so reviewers can see exactly what informed them. This demo uses lexical source ranking, not a vector database or a production ingestion service.</p></div></section>`;
+  const samples = state.sources.filter((s) => s.demo).length,
+    marks = { Product: "layers", Brand: "spark" };
+  return `<div class="page-heading"><div><div class="eyebrow">MARKETING OPERATIONS</div><h1>One shared source of truth.</h1><p class="subtitle">Product facts, editorial principles and guidance. New workflows write only from what is here.</p></div><button class="button" data-action="source-new">${icon("plus")}Add a source</button></div>${samples ? `<div class="notice">${icon("book")}${samples} of these ${samples === 1 ? "is sample text" : "are sample texts"} about Northstar, a made-up business. To write about your own, add your facts and archive the samples.</div>` : ""}${state.sources.length ? `<div class="cards">${state.sources.map((s) => `<article class="panel source-card"><div class="layout-util-0 actions"><span class="source-icon">${icon(marks[s.category] || "flow")}</span><span class="badge ${s.demo ? "sample" : "pass"}">${s.demo ? "Sample" : "Your source"}</span></div><div class="layout-util-4 eyebrow">${esc(s.category)}</div><h3>${esc(s.title)}</h3><p>${esc(s.content)}</p><div class="actions layout-util-3"><button class="button small secondary" data-action="source-edit" data-id="${esc(s.id)}" aria-label="Edit ${esc(s.title)}">${icon("edit")}Edit</button><button class="button small secondary" data-action="source-archive" data-id="${esc(s.id)}" aria-label="Archive ${esc(s.title)}">Archive</button></div><div class="source-foot"><span>Version ${s.version} · ${esc(s.updated)}</span></div></article>`).join("")}</div>` : `<section class="panel">${empty("No sources yet", "Add at least one before starting a workflow.", "source-new", "Add a source")}</section>`}<section class="panel section-spacer"><div class="panel-head"><h2>Knowledge with a paper trail</h2></div><div class="settings-body"><p>Every save makes a new version. A draft keeps the version it was written from, so a reviewer can see exactly what informed it. Sources are ranked by shared words, not by a vector database.</p></div></section>`;
 }
 function skills() {
-  return `${heading("Reusable skills. Visible decisions.", "A small, versioned workflow with clear boundaries between generation, review and publication.", false)}<div class="skill-grid"><section class="panel"><div class="panel-head"><div><h2>Knowledge to article</h2><p>Skill ${state.skill.version} · Six deliberate steps</p></div><span class="badge pass">Operational</span></div><div class="skill-steps">${state.skill.steps.map((s, i) => `<div class="skill-step"><span>${i + 1}</span><div><h3>${s}</h3><p>${["Rank the approved repository and pin source versions.", "Record the topic, audience and intended article format.", "Compose sample content or call your local Ollama model.", "Inspect sources, numeric claims, metadata and basic PII patterns.", "Require a reviewer and bind approval to a content fingerprint.", "Send the approved snapshot with a stable publication key."][i]}</p></div>`).join("")}<button class="button" data-action="new">Run this workflow ${icon("play")}</button></div></section><section class="panel"><div class="panel-head"><h2>Prompt versions</h2><span class="badge sample">${state.prompt_version} active</span></div><div class="settings-body"><p>Switch the prompt used by new runs. Existing drafts keep their pinned version. Switching back demonstrates a recorded configuration rollback.</p>${Object.keys(
+  return `${heading("Reusable skills. Visible decisions.", "A small, versioned workflow with clear boundaries between generation, review and publication.", false)}<div class="skill-grid"><section class="panel"><div class="panel-head"><div><h2>Knowledge to article</h2><p>Skill ${state.skill.version} · Six deliberate steps</p></div><span class="badge pass">Operational</span></div><div class="skill-steps">${state.skill.steps.map((s, i) => `<div class="skill-step"><span>${i + 1}</span><div><h3>${s}</h3><p>${["Rank the approved repository and pin source versions.", "Record the topic, audience and intended article format.", "Compose sample content or call your local Ollama model.", "Inspect sources, numbers, promises, metadata and basic PII patterns.", "Require a reviewer and bind approval to a content fingerprint.", "Send the approved snapshot with a stable publication key."][i]}</p></div>`).join("")}<button class="button" data-action="new">Run this workflow ${icon("play")}</button></div></section><section class="panel"><div class="panel-head"><h2>Prompt versions</h2><span class="badge sample">${state.prompt_version} active</span></div><div class="settings-body"><p>Switch the prompt used by new runs. Existing drafts keep their pinned version. Switching back demonstrates a recorded configuration rollback.</p>${Object.keys(
     state.skill.prompt_versions,
   )
     .map(
@@ -246,7 +537,7 @@ function skills() {
     )}<pre class="prompt-text">${esc(state.skill.prompt_versions[state.prompt_version])}</pre><p>Sample mode changes the section headings between versions. Real prompt-based drafting requires the optional local model.</p></div></section></div><div class="notice section-spacer">${icon("shield")}The generation step cannot approve content or call the CMS. Approval and publishing are separate server-side operations, regardless of what a source document says.</div>`;
 }
 function publishing() {
-  return `${heading("From approved to published.", "A separate, persistent local CMS. Real pages, explicit approvals and safe delivery retries.", false)}<div class="page-heading"><span class="layout-util-6 notice" >${icon("globe")}${state.cms.connected ? "CMS connected · published pages are served from a separate container." : "CMS unavailable. Start both services to publish."}</span><a class="button secondary" href="${esc(state.cms.public_url)}" target="_blank" rel="noopener">Open resource hub ${icon("up")}</a></div>${state.cms.pages.length ? `<div class="published-grid">${state.cms.pages.map((p) => `<article class="panel published-card"><div class="published-cover">✳</div><div class="published-body">${badge("published")}<h3>${esc(p.title)}</h3><p>${esc(p.description)}</p><div class="actions"><a class="button small" href="${esc(state.cms.public_url)}/articles/${encodeURIComponent(p.slug)}" target="_blank" rel="noopener">View article ${icon("up")}</a><a class="button small secondary" href="#review/${p.id}">Open workflow</a></div><div class="published-version">Revision ${p.revision} · ${date(p.published_at)}</div></div></article>`).join("")}</div>` : `<section class="panel">${empty("Your first publication is one approval away.", "Open a draft, inspect its sources, approve the revision, then publish to the local CMS.", "review-first", "Review a draft")}</section>`}<section class="panel section-spacer"><div class="panel-head"><h2>Publishing that survives a retry</h2></div><div class="settings-body"><p>The CMS stores each publication under a unique content-and-revision key. If the acknowledgement is lost after a successful write, replaying the same request returns the existing publication. A changed payload cannot reuse that key. Try the <strong>CMS timeout</strong> scenario to inspect this behaviour.</p><button class="layout-util-3 button small secondary" data-action="new" >Create a delivery test ${icon("arrow")}</button></div></section>`;
+  return `${heading("From approved to published.", "A separate, persistent local CMS. Real pages, explicit approvals and safe delivery retries.", false)}<div class="page-heading"><span class="layout-util-6 notice" >${icon("globe")}${state.cms.connected ? "CMS connected · published pages are served from a separate container." : "CMS unavailable. Start both services to publish."}</span><a class="button secondary" href="${esc(state.cms.public_url)}" target="_blank" rel="noopener">Open resource hub ${icon("up")}</a></div>${state.cms.pages.length ? `<div class="published-grid">${state.cms.pages.map((p) => `<article class="panel published-card"><div class="published-cover">✳</div><div class="published-body">${badge("published")}<h3>${esc(p.title)}</h3><p>${esc(p.description)}</p><div class="actions"><a class="button small" href="${esc(state.cms.public_url)}/articles/${encodeURIComponent(p.slug)}" target="_blank" rel="noopener">View article ${icon("up")}</a><a class="button small secondary" href="#review/${p.id}">Open workflow</a><button class="button small danger" data-action="withdraw" data-id="${p.id}">Take down</button></div><div class="published-version">Revision ${p.revision} · ${date(p.published_at)}</div></div></article>`).join("")}</div>` : `<section class="panel">${empty("Your first publication is one approval away.", "Open a draft, inspect its sources, approve the revision, then publish to the local CMS.", "review-first", "Review a draft")}</section>`}<section class="panel section-spacer"><div class="panel-head"><h2>Publishing that survives a retry</h2></div><div class="settings-body"><p>The CMS stores each publication under a unique content-and-revision key. If the acknowledgement is lost after a successful write, replaying the same request returns the existing publication. A changed payload cannot reuse that key. Try the <strong>CMS timeout</strong> scenario to inspect this behaviour.</p><button class="layout-util-3 button small secondary" data-action="new" >Create a delivery test ${icon("arrow")}</button></div></section>`;
 }
 function activity() {
   return `${heading("Every decision has a history.", "Inspect revisions, approvals, delivery attempts and prompt changes in one persistent audit trail.", false)}<div class="layout-util-1 actions" ><a class="button secondary" href="/api/export" download="marketingos-workspace.json">${icon("download")}Export workspace evidence</a><span class="sublabel">Most recent 200 events · Recorded locally</span></div><section class="panel">${state.events
@@ -410,8 +701,30 @@ function bind() {
             return;
           }
           if (action === "edit") {
-            editing = !editing;
+            const r = state.runs.find((x) => x.id === id);
+            if (editing) {
+              clearTimeout(checkTimer);
+              storage("removeItem", draftKey(r));
+              editing = false;
+            } else startEditing(r);
             render();
+            return;
+          }
+          if (action === "history") return await historyDialog(id);
+          if (action === "withdraw") return withdrawDialog(id);
+          if (action === "source-new") return sourceDialog();
+          if (action === "source-edit") return sourceDialog(id);
+          if (action === "source-archive") return archiveDialog(id);
+          if (action === "shopify") {
+            b.disabled = true;
+            b.textContent = "Sending…";
+            const r = state.runs.find((x) => x.id === id);
+            try {
+              await api(`runs/${id}/shopify_draft`, { revision: r.revision });
+            } finally {
+              await refresh();
+            }
+            toast("Saved in Shopify as a hidden draft. Publish it there when you are ready.");
             return;
           }
           if (action === "approve") return approveDialog(id);
@@ -471,25 +784,30 @@ function bind() {
     input.setSelectionRange(pos, pos);
   });
   const edit = $("#edit-form");
-  if (edit)
+  if (edit) {
+    const r = state.runs.find((x) => x.id === edit.dataset.id);
+    edit.oninput = () => {
+      draft = readEditor();
+      editorChanged(r);
+    };
+    edit.querySelectorAll("[data-section]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          draft = readEditor();
+          changeSections(r, b.dataset.section, Number(b.dataset.index));
+        }),
+    );
     edit.onsubmit = async (e) => {
       e.preventDefault();
       const b = edit.querySelector("[type=submit]");
       b.disabled = true;
       try {
-        const r = state.runs.find((x) => x.id === edit.dataset.id),
-          f = new FormData(edit);
-        const content = {
-          title: f.get("title"),
-          description: f.get("description"),
-          slug: f.get("slug"),
-          sections: r.content.sections.map((s, i) => ({
-            ...s,
-            heading: f.get("heading-" + i),
-            text: f.get("text-" + i),
-          })),
-        };
-        await api(`runs/${r.id}/edit`, { revision: r.revision, content });
+        await api(`runs/${r.id}/edit`, {
+          revision: r.revision,
+          content: readEditor(),
+        });
+        clearTimeout(checkTimer);
+        storage("removeItem", draftKey(r));
         editing = false;
         await refresh();
         toast("New revision saved. Previous approval is no longer valid.");
@@ -498,6 +816,7 @@ function bind() {
         b.disabled = false;
       }
     };
+  }
 }
 document.querySelector(".skip").addEventListener("click", (e) => {
   e.preventDefault();
