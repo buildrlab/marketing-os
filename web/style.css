@@ -1257,6 +1257,9 @@ td:first-child {
   padding: 24px;
 }
 .edit-section {
+  border: 0;
+  min-width: 0;
+  padding: 0;
   border-top: 1px solid var(--line);
   padding-top: 8px;
   margin-top: 20px;
@@ -1959,8 +1962,8 @@ dialog::backdrop {
   .page-heading .actions {
     justify-content: flex-end;
   }
-  .page-heading .actions .button.secondary {
-    display: none;
+  .page-heading {
+    flex-wrap: wrap;
   }
   .content-title {
     font-size: 11px;
@@ -2008,4 +2011,54 @@ dialog::backdrop {
 
 .table-wrap {
   position: relative;
+}
+
+.edit-section legend {
+  float: left;
+  font-size: 12px;
+  font-weight: 650;
+  color: #63566e;
+  padding: 7px 12px 0 0;
+}
+.section-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.section-tools .button:disabled {
+  cursor: not-allowed;
+}
+.edit-section .field {
+  clear: both;
+}
+.field input[readonly] {
+  background: #f7f4fa;
+}
+.badge.withdrawn {
+  background: #f1eff3;
+  color: #6d6377;
+}
+.diff {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 4px 16px;
+  margin-top: 14px;
+  max-height: 42vh;
+  overflow: auto;
+}
+.diff p {
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+del {
+  background: #fdeae6;
+  color: #97392c;
+}
+ins {
+  background: #e4f3e9;
+  color: #1f6045;
 }

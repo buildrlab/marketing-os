@@ -23,6 +23,8 @@ Drafts begin as `in_review` or `blocked`. Failing checks prevent approval on the
 
 Edits use an expected revision. A stale editor or reviewer gets a conflict rather than overwriting another revision. Every edit increments the revision and clears approval. Previously published content remains available while its next revision is reviewed. Once published, the application keeps the URL slug stable.
 
+Every revision's text is stored in a `revisions` table. Restoring one goes through the same edit path, so it becomes a new revision without an approval. Withdrawing also adds a revision: the old approval and publication key can never put the article back.
+
 The reviewer label is not identity verification. The prototype's HTTP routes have no login or reviewer role separation. Anyone with local access can approve a draft under a label. Add real authentication and server-side roles before using this with a team.
 
 ## Durable delivery
@@ -35,20 +37,22 @@ Application writes are serialized using an in-process lock, held during publicat
 
 ## Grounding, checks and model behaviour
 
-The canon contains three synthetic source documents. Source ordering uses lexical term overlap and supplies all three approved documents; this is not vector search. Each run stores its source snapshots. Future canon changes apply to new runs after rebuilding. Use new source/prompt versions for substantive changes; changing a prompt file in place under the same version defeats its provenance.
+Sources live in the application database. The three synthetic documents in `data/canon.json` are loaded once, on first launch, and marked as samples. Saving a source adds a version and archiving hides it from new runs. Source ordering uses lexical term overlap and supplies up to eight sources; this is not vector search. Each run stores its source snapshots, so later changes apply only to new runs. Changing a prompt file in place under the same version defeats its provenance.
 
-Ollama receives a JSON output schema with bounded fields and known source IDs. Application validation follows decoding. Schema conformance does not establish truth. Numeric matching can reject novel legitimate numbers and can miss an incorrect claim that happens to reuse a known number. Verbatim passage matching can still miss misleading context. Paraphrased output explicitly needs human verification.
+Ollama receives a JSON output schema with bounded fields and known source IDs. Application validation follows decoding. Schema conformance does not establish truth. Numbers and promise phrases in a section are compared with the one source that section cites; the title and description may draw on any source. This can reject novel legitimate numbers and can miss an incorrect claim that happens to reuse a known number. The promise check is a phrase list, not an understanding of the sentence. Verbatim passage matching can still miss misleading context. Paraphrased output explicitly needs human verification.
 
-The source-injection fixture is filtered before generation using a small known-phrase rule. The more important control is capability separation: generated text cannot call approval or publishing actions. This is not a complete prompt-injection defence. Basic privacy checks cover email addresses and a US SSN pattern only; production privacy needs a suitable detection/redaction policy and testing.
+The source-injection fixture is filtered before generation using a small known-phrase rule. The more important control is capability separation: generated text cannot call approval or publishing actions. This is not a complete prompt-injection defence. Basic privacy checks cover email addresses, phone numbers and a US SSN pattern that are not in the cited source; production privacy needs a suitable detection/redaction policy and testing.
 
 ## CMS boundary
 
-This repository implements a small headless CMS with a publishing endpoint, separate SQLite persistence, a resource hub and HTML articles. It does **not** claim integration with WordPress, Sanity, Contentful or another vendor. An adapter can replace the HTTP boundary while keeping approval and publication receipts in the workflow service.
+This repository implements a small headless CMS with a publishing endpoint, separate SQLite persistence, a resource hub and HTML articles. It does **not** claim integration with WordPress, Sanity or Contentful.
 
-The CMS trusts a shared application key and the approval envelope from that application; it does not independently authenticate a human reviewer. The default key is public demo configuration. HTML is escaped and user-supplied strings cannot inject executable markup. Article JSON-LD and description metadata are rendered server-side. Pages deliberately use `noindex,nofollow` because they contain fictional material.
+The Shopify adapter is a second, one-way destination. It requires the same exact-revision approval, only ever creates articles with `isPublished: false`, and stamps each one with a `marketingos.content_id` metafield. Before writing it reads the article and stops if the stamp is missing or the article is live. There is a small gap between that read and the write, so someone publishing in Shopify in the same second could still have their article's text replaced by the newer approved text. Credentials are read from the environment and never stored or shown.
+
+The CMS trusts a shared application key and the approval envelope from that application; it does not independently authenticate a human reviewer. There is no default key; both services refuse to start without one. HTML is escaped and user-supplied strings cannot inject executable markup. Article JSON-LD and description metadata are rendered server-side. Pages deliberately use `noindex,nofollow` because they contain fictional material.
 
 ## Before production
 
-Add authenticated users and roles, tenant/source access controls, secret management, backup/restore procedures, a durable queue/outbox, rate and resource limits, structured operational monitoring and migrations. Introduce content quality evaluations with human reference judgments before claiming accuracy gains. Add an actual CMS adapter and test its draft, publish, update, timeout and permission semantics. Replace the standard-library development HTTP server with a supported deployment stack.
+Add authenticated users and roles, tenant/source access controls, secret management, backup/restore procedures, a durable queue/outbox, rate and resource limits, structured operational monitoring and migrations. Introduce content quality evaluations with human reference judgments before claiming accuracy gains. Test the Shopify adapter against a development store, including permissions and rate limits. Replace the standard-library development HTTP server with a supported deployment stack.
 
 Do not advertise keyword demand research, search visibility improvements, hallucination prevention or enterprise scalability based on this small demo. Its evidence is a functioning local workflow and the tested state/delivery invariants.
